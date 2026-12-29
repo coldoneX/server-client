@@ -29,7 +29,7 @@ int start_server(int port) {
     listen(server, 10);
     return server;
 }
-
+    
 // одна команда до \n
 int read_line(int client, char *line, int max) {
     int i = 0;
@@ -64,6 +64,7 @@ void run_program(int client, char **argv) {
     pipe(pipefd);
     pid_t pid = fork();
     if(pid == 0) {
+        close(0);
         dup2(pipefd[1],1);
         dup2(pipefd[1],2);
         close(pipefd[0]);
@@ -138,6 +139,7 @@ void run_command(int client, char *line){
     if(argv[0] == NULL) {
         return;
     }
+    chdir(client_dir[client]); // папка нужного клиента
     if (strcmp(argv[0], "pwd") == 0) {
         char dir[1024];
         getcwd(dir, sizeof(dir));
@@ -145,12 +147,15 @@ void run_command(int client, char *line){
         send(client, "\n", 1, 0);
         return;
     }
-    if(strcmp(argv[0], "cd") == 0) {
-        if(argv[1] == NULL || chdir(argv[1]) == -1) {
-            send(client, "cd error\n", 9, 0);
-        }
+    if (strcmp(argv[0], "cd") == 0) {
+    if (argv[1] == NULL || chdir(argv[1]) == -1) {
+        send(client, "cd error\n", 9, 0);
         return;
     }
+        getcwd(client_dir[client], 1024); // запомнили новую папку
+        return;
+    }
+    
     if(strcmp(argv[0], "get") == 0) {
         if(argv[1] == NULL) {
             send(client, "get error\n", 10, 0);
@@ -179,17 +184,47 @@ void run_command(int client, char *line){
     send(client, "unknown command\n", 16, 0);
 }
 
+// говорим kqueue следить за fd
+void watch_fd(int kq, int fd) {
+    struct kevent ev;
+    EV_SET(&ev, fd, EVFILT_READ, EV_ADD, 0, 0, NULL);
+    kevent(kq, &ev, 1, NULL, 0, NULL);
+}
+
 int main() {
     int server = start_server(5005);
     printf("server started\n");
 
-    int client = accept(server, NULL, NULL);
-    printf("client connected\n");
+    signal(SIGPIPE, SIG_IGN); // чтобы сервер не падал, если клиент ушел
+    char start_dir[1024];
+    getcwd(start_dir, sizeof(start_dir));
+    int kq = kqueue();
+    watch_fd(kq, server);
 
     char buf[4096];
-    while (read_line(client, buf, sizeof(buf))) { // пока клиент не ушел
-        run_command(client, buf);
+    struct kevent events[MAX_EVENTS];
+    while (1) {
+        int n = kevent(kq, NULL, 0, events, MAX_EVENTS, NULL); // спим пока ничего нет
+        for(int i = 0; i < n; i++) {
+            int client = events[i].ident;
+            if(client == server) { // новый клиент
+                client = accept(server, NULL, NULL);
+                if(client == -1 || client >= MAX_FD) {
+                    close(client);
+                    continue;
+                }
+                printf("client connected\n");
+                strcpy(client_dir[client], start_dir);
+                watch_fd(kq, client);
+                continue;
+            }
+            if (read_line(client, buf, sizeof(buf))) {
+                run_command(client, buf);
+            } else { // клиент ушел
+                printf("client disconnected\n");
+                close(client);
+            }
+        }
     }
-close(client);
 close(server);
 }
