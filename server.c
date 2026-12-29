@@ -65,7 +65,28 @@ void run_command(int client, char *line){
     if(argv[0] == NULL) {
         return;
     }
-    run_program(client, argv);
+    if (strcmp(argv[0], "pwd") == 0) {
+        char dir[1024];
+        getcwd(dir, sizeof(dir));
+        send(client, dir, strlen(dir), 0);
+        send(client, "\n", 1, 0);
+        return;
+    }
+    if(strcmp(argv[0], "cd") == 0) {
+        if(argv[1] == NULL || chdir(argv[1]) == -1) {
+            send(client, "cd error\n", 9, 0);
+        }
+        return;
+    }
+    // внешние
+    char *programs[] = {"ls", "stat", "cat", "touch", "mkdir", "rm", "rmdir", "cp", "mv", "du"};
+    for(int i = 0; i < 10; i++) {
+        if(strcmp(argv[0],programs[i]) == 0) {
+            run_program(client, argv);
+            return;
+        }
+    }
+    send(client, "unknown command\n", 16, 0);
 }
 
 int main() {
@@ -76,10 +97,10 @@ int main() {
     printf("client connected\n");
 
     char buf[4096];
-    int n = recv(client, buf, sizeof(buf) - 1, 0); // ждем команду
-    if(n > 0){
-        buf[n] = '\0';
-        run_command(client,buf);
+    int n;
+    while ((n = recv(client, buf, sizeof(buf) - 1, 0)) > 0) { // пока клиент не ушел
+    buf[n] = '\0';
+    run_command(client,buf);
     }
 close(client);
 close(server);
