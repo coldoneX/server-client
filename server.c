@@ -22,9 +22,25 @@ int start_server(int port) {
     return server;
 }
 
+void tokenize(char *line, char **argv){
+    int i = 0;
+    char *word = strtok(line, " \n");
+    while (word != NULL && i < MAX_ARGS - 1) {
+        argv[i] = word;
+        i++;
+        word = strtok(NULL, " \n");
+    }
+    argv[i] = NULL; // конец списка
+}
+
 void run_command(int client, char *line){
-    printf("command:%s", line);
-    send(client, "ok\n",3, 0);
+    char *argv[MAX_ARGS];
+    tokenize(line, argv);
+
+    for(int i = 0; argv[i] != NULL; i++) {
+        printf("argv[%d] = %s\n", i, argv[i]);
+    }
+    send(client, "ok\n", 3, 0);
 }
 
 int main() {
