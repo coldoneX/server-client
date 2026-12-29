@@ -6,8 +6,14 @@
 #include <string.h>
 #include <sys/wait.h>
 #include <fcntl.h>
+#include <sys/event.h>
+#include <signal.h>
 
+#define MAX_FD 256
+#define MAX_EVENTS 8
 #define MAX_ARGS 8
+
+char client_dir[MAX_FD][1024]; // папка каждого клиента где индекс это его fd
 
 int start_server(int port) {
     int server = socket(AF_INET, SOCK_STREAM, 0);
@@ -22,6 +28,24 @@ int start_server(int port) {
     }
     listen(server, 10);
     return server;
+}
+
+// одна команда до \n
+int read_line(int client, char *line, int max) {
+    int i = 0;
+    while (i < max - 1) {
+        char c;
+        if (recv(client, &c, 1, 0) <= 0) { // клиент ушел
+            return 0;
+        }
+        if (c == '\n') {
+            break;
+        }
+        line[i] = c;
+        i++;
+    }
+    line[i] = '\0';
+    return 1;
 }
 
 void tokenize(char *line, char **argv){
@@ -48,7 +72,6 @@ void run_program(int client, char **argv) {
         perror("execvp");
         _exit(1);
     }
-
     // родитель
     close(pipefd[1]);
     char buf[4096];
@@ -60,7 +83,7 @@ void run_program(int client, char **argv) {
     waitpid(pid, NULL, 0);
 }
 
-//get: скидываем файл клиенту
+//get,скидываем файл клиенту
 void send_file(int client, char *path) {
     int file = open(path, O_RDONLY);
     if (file == -1) {
@@ -80,7 +103,35 @@ void send_file(int client, char *path) {
     close(file);
 }
 
-    
+// put,файл от клиента
+void receive_file(int client, char *path, long size) {
+    int file = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+
+    char buf[4096];
+    while (size > 0) { // size это сколько байт еще осталось
+        int max = sizeof(buf);
+        if (size < max) {
+            max = size;
+        }
+        int n = recv(client, buf, max, 0);
+        if (n <= 0) { // клиент ушел
+            break;
+        }
+        if (file != -1) {
+            write(file, buf, n);
+        }
+        size -= n;
+    }
+
+    if (file == -1) {
+        send(client, "put error\n", 10, 0);
+        return;
+    }
+    close(file);
+    send(client, "put ok\n", 7, 0);
+}
+
+
 void run_command(int client, char *line){
     char *argv[MAX_ARGS];
     tokenize(line, argv);
@@ -108,7 +159,15 @@ void run_command(int client, char *line){
         send_file(client,argv[1]);
         return;
     }
-    
+    if (strcmp(argv[0], "put") == 0) {
+    if (argv[1] == NULL || argv[2] == NULL) {
+        send(client, "put error\n", 10, 0);
+        return;
+    }
+    receive_file(client, argv[1], atol(argv[2]));
+        return;
+    }
+
     // внешние
     char *programs[] = {"ls", "stat", "cat", "touch", "mkdir", "rm", "rmdir", "cp", "mv", "du"};
     for(int i = 0; i < 10; i++) {
@@ -128,10 +187,8 @@ int main() {
     printf("client connected\n");
 
     char buf[4096];
-    int n;
-    while ((n = recv(client, buf, sizeof(buf) - 1, 0)) > 0) { // пока клиент не ушел
-    buf[n] = '\0';
-    run_command(client,buf);
+    while (read_line(client, buf, sizeof(buf))) { // пока клиент не ушел
+        run_command(client, buf);
     }
 close(client);
 close(server);
