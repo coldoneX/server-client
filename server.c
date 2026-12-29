@@ -5,6 +5,7 @@
 #include <sys/socket.h>
 #include <string.h>
 #include <sys/wait.h>
+#include <fcntl.h>
 
 #define MAX_ARGS 8
 
@@ -59,6 +60,27 @@ void run_program(int client, char **argv) {
     waitpid(pid, NULL, 0);
 }
 
+//get: скидываем файл клиенту
+void send_file(int client, char *path) {
+    int file = open(path, O_RDONLY);
+    if (file == -1) {
+        send(client, "get error\n", 10, 0);
+        return;
+    }
+
+    long size = lseek(file,0,SEEK_END);
+    lseek(file, 0, SEEK_SET);
+    char buf[4096];
+    int n = snprintf(buf, sizeof(buf), "DATA %ld\n", size);
+    send(client, buf, n, 0); // сначала размер
+
+    while ((n = read(file, buf, sizeof(buf))) > 0) { // потом сам файл
+        send(client, buf, n, 0);
+    }
+    close(file);
+}
+
+    
 void run_command(int client, char *line){
     char *argv[MAX_ARGS];
     tokenize(line, argv);
@@ -78,6 +100,15 @@ void run_command(int client, char *line){
         }
         return;
     }
+    if(strcmp(argv[0], "get") == 0) {
+        if(argv[1] == NULL) {
+            send(client, "get error\n", 10, 0);
+            return;
+        }
+        send_file(client,argv[1]);
+        return;
+    }
+    
     // внешние
     char *programs[] = {"ls", "stat", "cat", "touch", "mkdir", "rm", "rmdir", "cp", "mv", "du"};
     for(int i = 0; i < 10; i++) {
