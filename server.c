@@ -4,6 +4,7 @@
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <string.h>
+#include <sys/wait.h>
 
 #define MAX_ARGS 8
 
@@ -33,14 +34,38 @@ void tokenize(char *line, char **argv){
     argv[i] = NULL; // конец списка
 }
 
+void run_program(int client, char **argv) {
+    int pipefd[2];
+    pipe(pipefd);
+    pid_t pid = fork();
+    if(pid == 0) {
+        dup2(pipefd[1],1);
+        dup2(pipefd[1],2);
+        close(pipefd[0]);
+        close(pipefd[1]);
+        execvp(argv[0], argv);
+        perror("execvp");
+        _exit(1);
+    }
+
+    // родитель
+    close(pipefd[1]);
+    char buf[4096];
+    int n;
+    while((n = read(pipefd[0], buf, sizeof(buf))) > 0) {
+        send(client, buf, n, 0);
+    }
+    close(pipefd[0]);
+    waitpid(pid, NULL, 0);
+}
+
 void run_command(int client, char *line){
     char *argv[MAX_ARGS];
     tokenize(line, argv);
-
-    for(int i = 0; argv[i] != NULL; i++) {
-        printf("argv[%d] = %s\n", i, argv[i]);
+    if(argv[0] == NULL) {
+        return;
     }
-    send(client, "ok\n", 3, 0);
+    run_program(client, argv);
 }
 
 int main() {
